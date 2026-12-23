@@ -1,0 +1,159 @@
+"""Deterministic Telegram controls; no Hermes/LLM calls."""
+
+import html
+import time
+
+from arq import create_pool
+from arq.connections import RedisSettings
+from sqlalchemy import select
+
+from src.config import settings
+from src.db.base import async_session_factory
+from src.db.repositories.target_repo import TargetRepository
+from src.db.models import Comment
+from src.monitoring import ENABLED, STATUS, parse_source
+
+
+def keyboard():
+    return {"inline_keyboard": [
+        [{"text": "▶ Start", "callback_data": "mon:start"}, {"text": "⏹ Stop", "callback_data": "mon:stop"}],
+        [{"text": "➕ Add source", "callback_data": "mon:add"}, {"text": "📋 Sources", "callback_data": "mon:sources:0"}],
+        [{"text": "🔄 Check now", "callback_data": "mon:check"}, {"text": "📊 Status", "callback_data": "mon:menu"}],
+        [{"text": "✖ Cancel input", "callback_data": "mon:cancel"}],
+    ]}
+
+
+class MonitorControls:
+    def __init__(self, redis, call, mtproto=None):
+        self.redis, self.call, self.mtproto = redis, call, mtproto
+
+    async def message(self, chat, text, reply_markup=None):
+        return await self.call("sendMessage", {"chat_id": chat, "text": text, "parse_mode": "HTML",
+                                              "reply_markup": reply_markup or keyboard(), "disable_web_page_preview": True})
+
+    async def menu(self, chat):
+        enabled = await self.redis.get(ENABLED) == "1"
+        status = html.escape(await self.redis.get(STATUS) or "Not started")
+        last = html.escape(await self.redis.get("monitor:last_check") or "Never")
+        await self.message(chat, f"<b>Comment monitoring</b>\n{'🟢 Running' if enabled else '⏸ Stopped'} · every 15 minutes\n"
+                                f"Status: {status}\nLast completed check: {last}\n\n"
+                                "Use the buttons below. Ordinary messages still go to Hermes.")
+
+    async def queue(self):
+        pool = await create_pool(RedisSettings.from_dsn(settings.REDIS_URL))
+        try:
+            await pool.enqueue_job("monitoring_cycle")
+        finally:
+            await pool.aclose()
+
+    async def refresh_telegram(self):
+        if self.mtproto and self.mtproto.client and self.mtproto.client.is_connected():
+            await self.mtproto.refresh_monitored_chats()
+
+    async def handle(self, update):
+        """True means consumed locally; False passes the original update to Hermes."""
+        callback = update.get("callback_query")
+        msg = (callback or {}).get("message") or update.get("message") or {}
+        user = (callback or {}).get("from") or msg.get("from") or {}
+        chat = msg.get("chat") or {}
+        text = msg.get("text") or ""
+        command = text.split(maxsplit=1)[0].split("@")[0] if text else ""
+        data = (callback or {}).get("data") or ""
+        state_key = f"monitor:input:{chat.get('id')}:{user.get('id')}"
+        pending = await self.redis.get(state_key) if user.get("id") in settings.ADMIN_TELEGRAM_IDS else None
+        control = data.startswith("mon:") if callback else command in ("/start", "/monitor", "/monitor_start", "/monitor_stop", "/add_source", "/cancel")
+        # Slash commands outside our namespace always remain Hermes's commands.
+        if not control and not (pending and text and not text.startswith("/")):
+            return False
+        if user.get("id") not in settings.ADMIN_TELEGRAM_IDS or chat.get("type") != "private" or chat.get("id") != user.get("id"):
+            if callback:
+                await self.call("answerCallbackQuery", {"callback_query_id": callback["id"], "text": "Monitoring is available only in the configured admin's private chat."})
+            return True
+        if callback:
+            try:
+                await self.call("answerCallbackQuery", {"callback_query_id": callback["id"]})
+            except RuntimeError:
+                pass  # A retried/old callback may already have been acknowledged.
+            action = data.removeprefix("mon:")
+        else:
+            action = {"/monitor_start": "start", "/monitor_stop": "stop", "/add_source": "add", "/cancel": "cancel"}.get(command, "menu")
+            if pending and not control:
+                action = pending
+        if action == "cancel":
+            await self.redis.delete(state_key)
+            await self.menu(chat["id"])
+        elif action == "add":
+            if pending and not control:
+                try:
+                    p, kind, external, url = parse_source(text)
+                except ValueError as exc:
+                    await self.message(chat["id"], html.escape(str(exc)) + "\nPaste a valid source link or press Cancel input.")
+                    return True
+                async with async_session_factory() as session:
+                    target = await TargetRepository(session).create_or_activate(p, kind, external, url=url,
+                        title_or_name=external, poll_interval_seconds=900)
+                    target.poll_interval_seconds = 900
+                    target.target_type = kind
+                    await session.commit()
+                await self.redis.delete(state_key)
+                await self.refresh_telegram()
+                await self.message(chat["id"], f"✅ Source added: {html.escape(external)} ({p}).\nThe next check will include it when monitoring is running.")
+            else:
+                await self.redis.set(state_key, "add", ex=600)
+                await self.message(chat["id"], "Paste the account or post link in your next message.\nInstagram, YouTube and X: profiles or posts. Facebook: direct posts. Telegram: @channel or t.me link.\nPress Cancel input to return to Hermes conversation.")
+        elif action in ("start", "stop", "check"):
+            if action == "stop":
+                await self.redis.set(ENABLED, "0")
+                await self.redis.set(STATUS, "Stopped; in-flight requests may finish, but further reports are paused")
+            else:
+                if action == "start":
+                    await self.redis.set(ENABLED, "1")
+                if await self.redis.get(ENABLED) == "1":
+                    await self.queue()
+                    await self.redis.set(STATUS, "Check queued")
+                else:
+                    await self.message(chat["id"], "Press Start before checking sources.")
+                    return True
+            await self.menu(chat["id"])
+        elif action.startswith("sources:") or action.startswith("toggle:"):
+            async with async_session_factory() as session:
+                repo = TargetRepository(session)
+                if action.startswith("toggle:"):
+                    target = await repo.get_by_id(action.split(":", 1)[1])
+                    if target:
+                        await repo.set_active(target.id, not target.is_active)
+                        await session.commit()
+                    page = 0
+                else:
+                    page = max(0, int(action.split(":", 1)[1]))
+                from src.db.models import MonitoredTarget
+                targets = (await session.execute(select(MonitoredTarget).where(
+                    (MonitoredTarget.poll_interval_seconds != 0) | (MonitoredTarget.platform == "telegram")
+                ).order_by(MonitoredTarget.created_at.desc()).offset(page * 8).limit(9))).scalars().all()
+                for target in targets[:8]:
+                    markup = {"inline_keyboard": [[{"text": "Pause source" if target.is_active else "Resume source",
+                        "callback_data": f"mon:toggle:{target.id}"}]]}
+                    await self.message(chat["id"], f"<b>{html.escape(target.title_or_name or target.external_id)}</b>\n"
+                        f"{html.escape(target.platform)} · {'enabled' if target.is_active else 'paused'}\n{html.escape(target.url or '')}", markup)
+                if len(targets) > 8:
+                    await self.message(chat["id"], "More sources:", {"inline_keyboard": [[{
+                        "text": "Next page", "callback_data": f"mon:sources:{page + 1}"}]]})
+                if not targets:
+                    await self.message(chat["id"], "No sources on this page. Press Add source to configure one.")
+            await self.refresh_telegram()
+        elif action.startswith("author:"):
+            async with async_session_factory() as session:
+                comment = await session.get(Comment, action.split(":", 1)[1])
+                if comment:
+                    author = comment.author
+                    # This explicit click is the only monitoring action forwarded to Hermes.
+                    context = (f"Please analyze this public comment and its author using available evidence.\n"
+                        f"Platform: {comment.platform}\nAuthor: {author.username or author.display_name if author else 'Unknown'}\n"
+                        f"Author ID: {author.external_user_id if author else 'Unknown'}\n"
+                        f"Comment: {comment.content_text[:1600]}\nURL: {comment.comment_url or comment.post_url or ''}")
+                    return {"update_id": update["update_id"], "message": {
+                        "message_id": msg["message_id"], "date": int(time.time()),
+                        "chat": chat, "from": user, "text": context}}
+        else:
+            await self.menu(chat["id"])
+        return True

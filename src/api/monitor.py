@@ -1,7 +1,6 @@
 """Browser controls with signed admin links; Telegram updates stay with Hermes."""
 
 import hmac
-from pathlib import Path
 from datetime import datetime, timezone, timedelta
 
 from aiohttp import web
@@ -20,11 +19,6 @@ def authorize(request):
     key = request.headers.get("X-API-Key", "")
     if not valid_token(token) and not (settings.OPS_API_KEY and hmac.compare_digest(key, settings.OPS_API_KEY)):
         raise web.HTTPUnauthorized(text="Open the private link from your bot, or enter OPS_API_KEY.")
-
-
-async def panel(request):
-    return web.Response(text=Path(__file__).with_name("monitor.html").read_text(encoding="utf-8"),
-                        content_type="text/html", headers={"Referrer-Policy": "no-referrer", "Cache-Control": "no-store"})
 
 
 async def controls(request):
@@ -54,9 +48,11 @@ async def controls(request):
                         p, kind, external, url = parse_source(body.get("url", ""))
                     except ValueError as exc:
                         raise web.HTTPBadRequest(text=str(exc))
-                    await repo.create_or_activate(p, kind, external, url=url,
+                    target = await repo.create_or_activate(p, kind, external, url=url,
                                                   title_or_name=body.get("name") or external,
                                                   poll_interval_seconds=900)
+                    target.poll_interval_seconds = 900
+                    target.target_type = kind
                     await session.commit()
                 elif action == "toggle":
                     target = await repo.get_by_id(str(body.get("id", "")))
@@ -85,6 +81,5 @@ async def controls(request):
 
 
 def register(app):
-    app.router.add_get("/monitor", panel)
     app.router.add_get("/api/monitor", controls)
     app.router.add_post("/api/monitor", controls)

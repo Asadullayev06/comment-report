@@ -50,17 +50,15 @@ def valid_token(token):
 
 
 async def send_control_links(bot):
-    if not settings.MONITOR_PUBLIC_URL:
-        return
+    from src.bot.monitor_controls import keyboard
     for admin in settings.ADMIN_TELEGRAM_IDS:
         try:
-            # Fragment credentials never reach reverse-proxy access logs.
-            url = f"{settings.MONITOR_PUBLIC_URL.rstrip('/')}/monitor#token={launch_token(admin)}"
-            await bot.send_message(admin, "Comment monitoring controls: add sources, start or stop 15-minute checks.",
-                                   reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                                       InlineKeyboardButton(text="⚙ Manage monitoring", url=url)]]))
+            await bot.send_message(admin, "Comment monitoring · checks every 15 minutes.\n"
+                                   "Use these buttons to manage sources. Ordinary messages go to Hermes.\n"
+                                   "If buttons do not respond yet, configure Hermes to use the comment-report Telegram relay.",
+                                   reply_markup=InlineKeyboardMarkup.model_validate(keyboard()))
         except Exception:
-            logger.warning("Could not send monitoring control link", admin=admin)
+            logger.warning("Could not send Telegram monitoring controls", admin=admin)
 
 
 def parse_source(raw):
@@ -159,7 +157,10 @@ async def deliver_reports(redis):
                     if await redis.get(ENABLED) != "1":
                         return
                     await bot.send_message(admin, comment_report(comment, author), parse_mode=ParseMode.HTML,
-                                           disable_web_page_preview=True)
+                                           disable_web_page_preview=True,
+                                           reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                                               InlineKeyboardButton(text="🔎 Ask Hermes about this comment", callback_data=f"mon:author:{comment.id}")],
+                                               [InlineKeyboardButton(text="⚙ Monitoring controls", callback_data="mon:menu")]]))
                     session.add(ReportDelivery(comment_id=comment.id, chat_id=str(admin)))
                     await session.commit()
                     await asyncio.sleep(1.2)

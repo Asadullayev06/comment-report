@@ -442,7 +442,7 @@ async def _execute_inline_scrape(
 @web.middleware
 async def auth_middleware(request: web.Request, handler):
     """Validate optional OPS_API_KEY if configured."""
-    if request.path in ("/monitor", "/api/monitor"):
+    if request.path == "/api/monitor" or request.path.startswith("/telegram/"):
         return await handler(request)  # Monitor API enforces signed admin links itself.
     if settings.OPS_API_KEY:
         provided = request.headers.get("X-API-Key") or request.query.get("api_key")
@@ -1970,6 +1970,8 @@ def create_bridge_app(mtproto: Optional[Any] = None) -> web.Application:
     app["mtproto"] = mtproto
     from src.api.monitor import register
     register(app)
+    from src.api.telegram_relay import register as register_telegram_relay
+    register_telegram_relay(app)
     app.router.add_get("/health", handle_health)
     app.router.add_get("/health/detailed", handle_health_detailed)
     app.router.add_get("/api/health", handle_health)

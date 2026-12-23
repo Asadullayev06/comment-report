@@ -52,7 +52,7 @@ async def start_bot(mtproto_collector=None):
 
     bot = Bot(token=settings.TELEGRAM_BOT_TOKEN)
     if settings.TELEGRAM_SHARED_BOT:
-        logger.info("Shared bot mode: sending alerts; Hermes owns incoming updates and commands.")
+        logger.info("Shared bot mode: Telegram controls enabled; Hermes must poll through /telegram/bot relay.")
         try:
             from src.monitoring import send_control_links
             await send_control_links(bot)
