@@ -43,10 +43,6 @@ class TelegramRelay:
                 marker = f"{self.namespace}:handled:{update_id}"
                 recorded = await self.redis.get(marker)
                 consumed = recorded == "1"
-                forwarded = json.loads(recorded) if recorded and recorded != "1" else None
-                if forwarded:
-                    passed.append(forwarded)
-                    continue
                 if not consumed:
                     try:
                         consumed = await self.controls.handle(update)
@@ -56,10 +52,6 @@ class TelegramRelay:
                         logger.warning("Monitoring control will retry", update_id=update_id, error_type=type(exc).__name__)
                         await asyncio.sleep(1)
                         break
-                    if isinstance(consumed, dict):
-                        await self.redis.set(marker, json.dumps(consumed), ex=7 * 86400)
-                        passed.append(consumed)
-                        continue
                     if consumed:
                         await self.redis.set(marker, "1", ex=7 * 86400)
                 if consumed:

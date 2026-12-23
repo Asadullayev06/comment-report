@@ -54,7 +54,7 @@ async def send_control_links(bot):
     for admin in settings.ADMIN_TELEGRAM_IDS:
         try:
             await bot.send_message(admin, "Comment monitoring · checks every 15 minutes.\n"
-                                   "Use these buttons to manage sources. Ordinary messages go to Hermes.\n"
+                                   "Use these buttons to manage sources, or press Talk to Hermes for conversation.\n"
                                    "If buttons do not respond yet, configure Hermes to use the comment-report Telegram relay.",
                                    reply_markup=InlineKeyboardMarkup.model_validate(keyboard()))
         except Exception:
@@ -159,7 +159,7 @@ async def deliver_reports(redis):
                     await bot.send_message(admin, comment_report(comment, author), parse_mode=ParseMode.HTML,
                                            disable_web_page_preview=True,
                                            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                                               InlineKeyboardButton(text="🔎 Ask Hermes about this comment", callback_data=f"mon:author:{comment.id}")],
+                                               InlineKeyboardButton(text="💬 Talk to Hermes", callback_data="mon:hermes")],
                                                [InlineKeyboardButton(text="⚙ Monitoring controls", callback_data="mon:menu")]]))
                     session.add(ReportDelivery(comment_id=comment.id, chat_id=str(admin)))
                     await session.commit()

@@ -6,18 +6,25 @@ Set `TELEGRAM_SHARED_BOT=true`, use the same `TELEGRAM_BOT_TOKEN` as Hermes,
 and set `ADMIN_TELEGRAM_IDS` to the Telegram users who should receive alerts.
 Docker Compose defaults to shared mode. Hermes remains the only Telegram poller,
 but polls **through comment-report's Bot API relay**. The relay consumes monitoring
-commands, button clicks and source-entry replies before Hermes sees them. Other
-updates pass through unchanged, without competing `getUpdates` loops.
+commands, button clicks and source-entry replies before Hermes sees them.
+After pressing **Talk to Hermes**, conversation updates pass through unchanged,
+without competing `getUpdates` loops.
 Set `TELEGRAM_SHARED_BOT=false` to run the standalone Aiogram controller instead.
 
 After redeployment admins receive inline **Start**, **Stop**, **Add source**,
 **Sources**, **Check now**, and **Status** buttons inside the existing Telegram
 chat. `/monitor` or `/start` opens them again. Add source asks for the next message's
-profile/post link; **Cancel input** returns that chat to normal Hermes conversation.
+profile/post link; **Cancel input** cancels source entry.
 Controls require an explicit `ADMIN_TELEGRAM_IDS` allowlist and private chat.
-Each comment report has an **Ask Hermes about this comment** button; only that
-explicit click forwards a question with the public author/comment context to
-Hermes. Automatic checks, source management and reporting never call Hermes.
+Press **Talk to Hermes** (or `/hermes`) to open conversation mode for any topic,
+including summaries, questions, voice messages and attachments. Clicking this
+button does not itself call an AI model. Your subsequent messages go to Hermes
+until you press **Monitoring controls** or send `/monitor`. Conversation mode is
+saved per admin/chat in Redis. The default is monitoring mode; normal messages
+there show the controls without calling Hermes. Monitoring reports continue in
+both modes. Automatic checks, source management and reporting never call Hermes.
+Report buttons open the same general conversation mode; they do not generate
+comment-specific questions or automatically analyze an author.
 No monitoring webpage or `MONITOR_PUBLIC_URL` is required.
 
 ### One-time Hermes connection

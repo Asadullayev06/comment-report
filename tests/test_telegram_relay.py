@@ -40,14 +40,19 @@ def controls(monkeypatch):
 async def test_monitoring_controls_are_local_and_conversation_is_passed(controls):
     handler, redis, call = controls
     ordinary = message(1)
-    assert await handler.handle(ordinary) is False
+    assert await handler.handle(ordinary) is True
     assert await handler.handle(message(2, "/monitor")) is True
     assert await handler.handle(callback(3, "start")) is True
     assert await redis.get(ENABLED) == "1"
     handler.queue.assert_awaited_once()
     assert await handler.handle(callback(4, "stop")) is True
     assert await redis.get(ENABLED) == "0"
-    assert await handler.handle(message(5, "/commands")) is False
+    assert await handler.handle(callback(5, "hermes")) is True
+    assert await handler.handle(message(6, "/commands")) is False
+    assert await handler.handle(message(7, "Let's discuss another topic")) is False
+    assert await handler.handle(message(8, "/monitor")) is True
+    assert await handler.handle(message(9, "A message in monitoring mode")) is True
+    assert await redis.get(ENABLED) == "0"
 
 
 async def test_unauthorized_user_cannot_start_monitoring(controls):
@@ -61,7 +66,7 @@ async def test_unauthorized_user_cannot_start_monitoring(controls):
     assert await redis.get("monitor:input:123:123") is None
 
 
-async def test_add_source_and_ask_hermes_are_explicit(controls, monkeypatch):
+async def test_add_source_and_general_hermes_mode_are_independent(controls, monkeypatch):
     handler, redis, call = controls
     from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
     from sqlalchemy import select
@@ -86,12 +91,21 @@ async def test_add_source_and_ask_hermes_are_explicit(controls, monkeypatch):
             comment = await CommentRepository(session).insert_single("x", "c1", "Company feedback", source.id, author.id)
             await session.commit()
             cid = comment.id
-        forwarded = await handler.handle(callback(3, f"author:{cid}"))
-        assert isinstance(forwarded, dict)
-        assert forwarded["message"]["from"]["id"] == 123
-        assert "public-author" in forwarded["message"]["text"]
-        assert "Company feedback" in forwarded["message"]["text"]
+        await redis.set(ENABLED, "1")
+        assert await handler.handle(callback(3, "hermes")) is True
         assert await handler.handle(message(4, "Summarize today")) is False
+        assert await handler.handle(message(5, "Help me with something unrelated")) is False
+        assert await redis.get(ENABLED) == "1"
+        voice = message(6)
+        del voice["message"]["text"]
+        voice["message"]["voice"] = {"file_id": "attachment"}
+        assert await handler.handle(voice) is False
+        assert await handler.handle(message(7, "/monitor")) is True
+        assert await redis.get(ENABLED) == "1"
+        assert await handler.handle(voice) is True
+        # Old report buttons cannot inject a comment-specific AI request anymore.
+        assert await handler.handle(callback(8, f"author:{cid}")) is True
+        assert await redis.get("monitor:mode:123:123") == "monitor"
     finally:
         await engine.dispose()
 
@@ -128,18 +142,16 @@ async def test_all_control_updates_advance_offset_and_failure_is_retryable():
     assert await redis.get(relay.offset_key) == "3"
 
 
-async def test_author_context_is_forwarded_once_with_hermes_acknowledgement():
-    redis = Store()
-    original = callback(30, "author:comment-id")
-    forwarded = message(30, "Analyze public comment")
+async def test_talk_button_only_opens_general_conversation(controls):
+    handler, redis, call = controls
+    original = callback(30, "hermes")
     upstream = AsyncMock(return_value={"ok": True, "result": [original]})
-    handler = SimpleNamespace(handle=AsyncMock(return_value=forwarded))
     relay = TelegramRelay(redis, upstream, handler)
-    assert (await relay.poll({}))["result"] == [forwarded]
-    assert await redis.get(relay.offset_key) is None
-    assert (await relay.poll({}))["result"] == [forwarded]
-    handler.handle.assert_awaited_once()
-    upstream.return_value = {"ok": True, "result": []}
+    assert (await relay.poll({}))["result"] == []
+    assert await redis.get(relay.offset_key) == "31"
+    normal = message(31, "Can we discuss an unrelated topic?")
+    upstream.return_value = {"ok": True, "result": [normal]}
+    assert (await relay.poll({"offset": 31}))["result"] == [normal]
     await relay.poll({"offset": 31})
     assert upstream.call_args.args[1]["offset"] == 31
 
@@ -159,6 +171,7 @@ async def test_http_relay_preserves_hermes_requests_and_file_downloads(monkeypat
     monkeypatch.setattr(settings, "TELEGRAM_BOT_TOKEN", "123:secret")
     monkeypatch.setattr(settings, "ADMIN_TELEGRAM_IDS", [123])
     redis = Store()
+    await redis.set("monitor:mode:123:123", "hermes")
     monkeypatch.setattr(module.aioredis, "from_url", lambda *a, **k: redis)
     uploads = []
     async def upstream(request):
