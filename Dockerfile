@@ -20,6 +20,7 @@ RUN pip install --no-cache-dir uv
 
 # Copy project definition
 COPY pyproject.toml README.md ./
+COPY src/ /app/src/
 
 # Install python dependencies into system environment
 RUN uv pip install --system -e .
@@ -29,7 +30,6 @@ RUN playwright install chromium
 RUN playwright install-deps chromium
 
 # Copy application source
-COPY src/ /app/src/
 COPY scripts/ /app/scripts/
 COPY alembic.ini /app/alembic.ini
 
