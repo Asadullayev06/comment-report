@@ -136,3 +136,20 @@ class ScraperSession(Base):
     last_used_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     error_count: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class ReportDelivery(Base):
+    """Per-recipient acknowledgement for automatic comment reports."""
+
+    __tablename__ = "report_deliveries"
+    comment_id: Mapped[str] = mapped_column(String(36), ForeignKey("comments.id", ondelete="CASCADE"), primary_key=True)
+    chat_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class MonitorSourcePost(Base):
+    """Associate discovered posts with their configured profile sources."""
+
+    __tablename__ = "monitor_source_posts"
+    source_id: Mapped[str] = mapped_column(String(36), ForeignKey("monitored_targets.id", ondelete="CASCADE"), primary_key=True)
+    post_id: Mapped[str] = mapped_column(String(36), ForeignKey("monitored_targets.id", ondelete="CASCADE"), primary_key=True)

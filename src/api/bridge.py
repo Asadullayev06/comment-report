@@ -442,6 +442,8 @@ async def _execute_inline_scrape(
 @web.middleware
 async def auth_middleware(request: web.Request, handler):
     """Validate optional OPS_API_KEY if configured."""
+    if request.path in ("/monitor", "/api/monitor"):
+        return await handler(request)  # Monitor API enforces signed admin links itself.
     if settings.OPS_API_KEY:
         provided = request.headers.get("X-API-Key") or request.query.get("api_key")
         if provided != settings.OPS_API_KEY:
@@ -1966,6 +1968,8 @@ def create_bridge_app(mtproto: Optional[Any] = None) -> web.Application:
     """Create the aiohttp web.Application for the internal Hermes bridge."""
     app = web.Application(middlewares=[auth_middleware])
     app["mtproto"] = mtproto
+    from src.api.monitor import register
+    register(app)
     app.router.add_get("/health", handle_health)
     app.router.add_get("/health/detailed", handle_health_detailed)
     app.router.add_get("/api/health", handle_health)

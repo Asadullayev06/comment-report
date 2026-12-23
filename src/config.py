@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     TELEGRAM_BOT_TOKEN: str = Field(default="")
     # Hermes owns incoming updates in shared mode; this service only sends alerts.
     TELEGRAM_SHARED_BOT: bool = Field(default=False)
+    MONITOR_PUBLIC_URL: str = Field(default="")
 
     # Telegram MTProto Userbot (Monitoring & History Scanner - Telethon)
     TELEGRAM_API_ID: int = Field(default=0)

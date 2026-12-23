@@ -71,9 +71,17 @@ class CommentRepository:
             published_at=published_at,
             llm_status="pending",
         )
-        self.session.add(comment)
-        await self.session.flush()
-        return comment
+        # Concurrent collectors must deduplicate at the database boundary too.
+        if self.session.bind.dialect.name == "postgresql":
+            from sqlalchemy.dialects.postgresql import insert
+        else:
+            from sqlalchemy.dialects.sqlite import insert
+        values = {col.name: getattr(comment, col.name) for col in Comment.__table__.columns
+                  if getattr(comment, col.name) is not None}
+        stmt = insert(Comment).values(**values).on_conflict_do_nothing(
+            index_elements=["platform", "external_comment_id"]).returning(Comment.id)
+        inserted_id = (await self.session.execute(stmt)).scalar_one_or_none()
+        return await self.get_by_id(inserted_id) if inserted_id else None
 
     async def get_pending_for_llm(
         self,

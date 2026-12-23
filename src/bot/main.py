@@ -17,6 +17,10 @@ logger = structlog.get_logger(__name__)
 
 async def background_alert_worker(bot: Bot, dispatcher: AlertDispatcher):
     """Continuously poll Redis alert queue and deliver formatted alerts to administrators."""
+    if settings.TELEGRAM_SHARED_BOT:
+        # Scheduled reporting owns delivery in shared mode, avoiding duplicate alerts.
+        await asyncio.Event().wait()
+        return
     try:
         r = aioredis.from_url(settings.REDIS_URL, decode_responses=True)
     except Exception as e:
@@ -50,6 +54,8 @@ async def start_bot(mtproto_collector=None):
     if settings.TELEGRAM_SHARED_BOT:
         logger.info("Shared bot mode: sending alerts; Hermes owns incoming updates and commands.")
         try:
+            from src.monitoring import send_control_links
+            await send_control_links(bot)
             await background_alert_worker(bot, AlertDispatcher(bot=bot))
         finally:
             await bot.session.close()

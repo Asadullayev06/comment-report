@@ -5,7 +5,7 @@ import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 
 class SharedBotTests(unittest.IsolatedAsyncioTestCase):
@@ -27,7 +27,8 @@ class SharedBotTests(unittest.IsolatedAsyncioTestCase):
     async def test_shared_mode_sends_without_creating_polling_dispatcher(self):
         worker = AsyncMock()
         scope, bot = self.load_runner(worker)
-        await scope["start_bot"]()
+        with patch("src.monitoring.send_control_links", new=AsyncMock()):
+            await scope["start_bot"]()
         worker.assert_awaited_once()
         self.assertIs(worker.call_args.args[0], bot)
         scope["Dispatcher"].assert_not_called()
@@ -36,5 +37,6 @@ class SharedBotTests(unittest.IsolatedAsyncioTestCase):
     async def test_shared_mode_closes_bot_on_shutdown(self):
         scope, bot = self.load_runner(AsyncMock(side_effect=asyncio.CancelledError))
         with self.assertRaises(asyncio.CancelledError):
-            await scope["start_bot"]()
+            with patch("src.monitoring.send_control_links", new=AsyncMock()):
+                await scope["start_bot"]()
         bot.session.close.assert_awaited_once()

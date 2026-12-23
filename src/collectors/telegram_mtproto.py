@@ -181,6 +181,13 @@ class TelegramMTProtoCollector(BaseCollector):
 
     async def _on_new_message(self, event: events.NewMessage.Event) -> None:
         """Handle incoming real-time Telegram messages without admin privileges."""
+        import redis.asyncio as aioredis
+        redis = aioredis.from_url(settings.REDIS_URL, decode_responses=True)
+        try:
+            if await redis.get("monitor:enabled") != "1":
+                return
+        finally:
+            await redis.aclose()
         try:
             message = event.message
             if not message or not message.text:

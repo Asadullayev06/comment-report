@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Comment monitoring</title>
+<style>
+body{font:16px system-ui;background:#101820;color:#edf3f7;max-width:800px;margin:auto;padding:24px}h1{font-size:28px}section{background:#1b2834;padding:20px;margin:18px 0;border-radius:14px}button,input{font:inherit;padding:12px;border-radius:8px;border:1px solid #536675;margin:5px 0}input{box-sizing:border-box;width:100%;background:#101820;color:white}button{background:#3ed5a2;color:#10201b;cursor:pointer}button.stop{background:#f5ad9f}small{color:#b0c3d1}a{color:#86d9ff;word-break:break-all}#error{color:#ffbdab;white-space:pre-wrap}.source{padding:12px 0;border-bottom:1px solid #536675}.source button{float:right}#login[hidden]{display:none}
+</style>
+<h1>Comment monitoring</h1><p>Check recent posts every 15 minutes. Reports arrive automatically in your Telegram chat.</p>
+<section id="login"><label>Enter your deployment’s OPS_API_KEY, or open the private link sent by the bot.</label><input type="password" id="key" autocomplete="off"><button id="connect">Connect</button></section>
+<p id="error" role="alert"></p>
+<section><h2 id="state">Connecting…</h2><p id="detail"></p><button data-action="start">▶ Start monitoring</button> <button class="stop" data-action="stop">⏹ Stop monitoring</button> <button data-action="check">Check now</button><p><small>Stop prevents further checks and reports after the current network request completes.</small></p></section>
+<section><h2>Add source</h2><form id="add"><input id="name" placeholder="Source name (optional)" maxlength="200"><input id="url" placeholder="Paste a public profile, channel or post link" required><button>Add source</button></form><small>Instagram, YouTube and X profiles: latest 3 posts, up to 200 comments per post per check. Facebook: direct post links. Telegram: channels/groups accessible to your collecting account. Platform sessions may be required.</small></section>
+<section><h2>Your sources</h2><div id="sources"></div></section>
+<script>
+let token=new URLSearchParams(location.hash.slice(1)).get('token')||sessionStorage.getItem('monitorToken')||'';
+if(token){sessionStorage.setItem('monitorToken',token);history.replaceState(null,'',location.pathname)}
+let apiKey=sessionStorage.getItem('monitorKey')||'';
+const el=id=>document.getElementById(id);
+async function refresh(body){try{el('error').textContent='';const r=await fetch('/api/monitor',{method:body?'POST':'GET',headers:{'Content-Type':'application/json','X-Monitor-Token':token,'X-API-Key':apiKey},...(body?{body:JSON.stringify(body)}:{})});if(!r.ok)throw Error(await r.text());const d=await r.json();el('login').hidden=true;el('state').textContent=d.enabled?'🟢 Monitoring active':'⏸ Monitoring stopped';el('detail').textContent=`${d.status} · Last: ${d.last_check?new Date(d.last_check).toLocaleString():'never'} · Next: ${d.next_check?new Date(d.next_check).toLocaleString():'stopped'}`;el('sources').replaceChildren();for(const s of d.sources){const row=document.createElement('div');row.className='source';const title=document.createElement('p');title.textContent=`${s.name} · ${s.platform} · ${s.active?'enabled':'paused'}`;const a=document.createElement('a');a.textContent=s.url||'';if(s.url&&s.url.startsWith('https://'))a.href=s.url;a.rel='noreferrer';a.target='_blank';const b=document.createElement('button');b.textContent=s.active?'Pause source':'Resume source';b.onclick=()=>refresh({action:'toggle',id:s.id});row.append(b,title,a);el('sources').append(row)}}catch(e){el('error').textContent=e.message}}
+el('connect').onclick=()=>{apiKey=el('key').value;sessionStorage.setItem('monitorKey',apiKey);refresh()};
+document.querySelectorAll('[data-action]').forEach(b=>b.onclick=()=>refresh({action:b.dataset.action}));
+el('add').onsubmit=async e=>{e.preventDefault();await refresh({action:'add',url:el('url').value,name:el('name').value})};
+if(token||apiKey)refresh();else el('state').textContent='Connect to manage monitoring';
+setInterval(()=>{if(token||apiKey)refresh()},30000);
+</script></html>

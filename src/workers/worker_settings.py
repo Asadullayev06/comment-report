@@ -17,6 +17,7 @@ from src.collectors.twitter_x import TwitterXCollector
 from src.collectors.instagram import InstagramCollector
 from src.collectors.facebook import FacebookCollector
 from src.llm.processor import MicroBatchProcessor
+from src.monitoring import monitoring_cycle
 
 logger = structlog.get_logger(__name__)
 
@@ -136,9 +137,11 @@ async def scrape_target_job(ctx: Dict[str, Any], target_id: str, is_backfill: bo
 
 async def process_llm_queue_cron(ctx: Dict[str, Any]) -> None:
     """Periodic task to flush pending comments through DeepSeek micro-batch processor."""
+    if settings.TELEGRAM_SHARED_BOT or await ctx["redis"].get("monitor:enabled") != "1":
+        return
     async with async_session_factory() as session:
         processor = MicroBatchProcessor()
-        redis_client = ctx.get("redis")
+        redis_client = None if settings.TELEGRAM_SHARED_BOT else ctx.get("redis")
         count, _ = await processor.process_batch(session, redis_client=redis_client)
         if count > 0:
             logger.info("Processed LLM cron micro-batch", count=count)
@@ -173,13 +176,13 @@ async def shutdown(ctx: Dict[str, Any]) -> None:
 
 
 class WorkerSettings:
-    functions = [scrape_target_job, process_llm_queue_cron, poll_active_targets_cron]
+    functions = [scrape_target_job, process_llm_queue_cron, monitoring_cycle]
+    job_timeout = 1800
     on_startup = startup
     on_shutdown = shutdown
     cron_jobs = [
         # Run LLM buffer flush every 5 seconds
         cron(process_llm_queue_cron, second={0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55}),
-        # Run external targets check every 5 minutes
-        cron(poll_active_targets_cron, minute={0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55}),
+        cron(monitoring_cycle, minute={0, 15, 30, 45}),
     ]
     redis_settings = RedisSettings.from_dsn(settings.REDIS_URL)
