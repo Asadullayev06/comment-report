@@ -47,6 +47,14 @@ async def start_bot(mtproto_collector=None):
         return
 
     bot = Bot(token=settings.TELEGRAM_BOT_TOKEN)
+    if settings.TELEGRAM_SHARED_BOT:
+        logger.info("Shared bot mode: sending alerts; Hermes owns incoming updates and commands.")
+        try:
+            await background_alert_worker(bot, AlertDispatcher(bot=bot))
+        finally:
+            await bot.session.close()
+        return
+
     dp = Dispatcher()
 
     # Register admin authorization middleware

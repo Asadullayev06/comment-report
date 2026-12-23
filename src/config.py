@@ -18,6 +18,8 @@ class Settings(BaseSettings):
 
     # Telegram Bot (Control & Alert Plane - Aiogram 3)
     TELEGRAM_BOT_TOKEN: str = Field(default="")
+    # Hermes owns incoming updates in shared mode; this service only sends alerts.
+    TELEGRAM_SHARED_BOT: bool = Field(default=False)
 
     # Telegram MTProto Userbot (Monitoring & History Scanner - Telethon)
     TELEGRAM_API_ID: int = Field(default=0)

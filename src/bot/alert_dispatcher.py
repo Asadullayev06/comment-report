@@ -94,7 +94,8 @@ class AlertDispatcher:
             return False
 
         message_text = format_alert_html(alert)
-        keyboard = build_alert_inline_keyboard(alert)
+        # These callbacks belong to our polling handlers, not Hermes.
+        keyboard = None if settings.TELEGRAM_SHARED_BOT else build_alert_inline_keyboard(alert)
         success = True
 
         for admin_id in admin_ids:
