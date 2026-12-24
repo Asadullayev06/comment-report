@@ -53,9 +53,8 @@ async def send_control_links(bot):
     from src.bot.monitor_controls import keyboard
     for admin in settings.ADMIN_TELEGRAM_IDS:
         try:
-            await bot.send_message(admin, "Comment monitoring · checks every 15 minutes.\n"
-                                   "Use these buttons to manage sources, or press Talk to Hermes for conversation.\n"
-                                   "If buttons do not respond yet, configure Hermes to use the comment-report Telegram relay.",
+            await bot.send_message(admin, "Izohlar monitoringi · tekshiruv har 15 daqiqada.\n"
+                                   "Manbalarni quyidagi tugmalar orqali boshqaring. Suhbatlashish uchun «Hermes bilan suhbat» tugmasini bosing.",
                                    reply_markup=InlineKeyboardMarkup.model_validate(keyboard()))
         except Exception:
             logger.warning("Could not send Telegram monitoring controls", admin=admin)
@@ -69,12 +68,12 @@ def parse_source(raw):
     u = urlsplit(raw if "://" in raw else "https://" + raw)
     host = (u.hostname or "").lower().removeprefix("www.").removeprefix("m.")
     if u.scheme != "https" or u.username or u.password:
-        raise ValueError("Use an HTTPS social-media profile or post link.")
+        raise ValueError("Ijtimoiy tarmoq profili yoki postining HTTPS havolasini yuboring.")
     parts = [p for p in u.path.split("/") if p]
     platform = {"instagram.com": "instagram", "youtube.com": "youtube", "youtu.be": "youtube",
                 "x.com": "x", "twitter.com": "x", "facebook.com": "facebook", "t.me": "telegram"}.get(host)
     if not platform or not parts:
-        raise ValueError("Paste a Telegram, Instagram, YouTube, X or Facebook link.")
+        raise ValueError("Telegram, Instagram, YouTube, X yoki Facebook havolasini yuboring.")
     if platform == "telegram":
         return platform, "telegram_chat", parts[0], raw
     from src.bot.handlers.targets import detect_platform_and_id
@@ -82,7 +81,7 @@ def parse_source(raw):
                or (platform == "x" and "status" not in parts)
                or (platform == "youtube" and host != "youtu.be" and parts[0] not in ("watch", "shorts", "live", "embed")))
     if platform == "facebook" and not ("posts" in parts or "videos" in parts or u.query or parts[0].isdigit()):
-        raise ValueError("Facebook account discovery is not supported by this collector yet. Add a direct post link.")
+        raise ValueError("Facebook profillarini avtomatik tekshirish hali qo‘llab-quvvatlanmaydi. Postning bevosita havolasini yuboring.")
     if profile:
         external = ("/".join(parts[:2]) if platform == "youtube" and parts[0] in ("channel", "c", "user") else parts[0])
         return platform, "account_feed", external, raw
@@ -122,17 +121,19 @@ async def ingest_post(session, collector, target, redis):
 
 
 def comment_report(comment, author):
-    esc = lambda value: html.escape(str(value or "Unknown"), quote=True)
-    identity = "@" + author.username if author and author.username else (author.display_name if author else "Unknown")
-    uid = author.external_user_id if author else "Unknown"
-    text = (f"💬 <b>New comment · {esc(comment.platform)}</b>\n"
-            f"Source: {esc(comment.source_name)}\nAuthor: {esc(identity)} · ID: <code>{esc(uid)}</code>\n\n"
+    esc = lambda value: html.escape(str(value or "Noma’lum"), quote=True)
+    identity = "@" + author.username if author and author.username else (author.display_name if author else "Noma’lum")
+    uid = author.external_user_id if author else "Noma’lum"
+    state = {"pending": "kutilmoqda", "processing": "tahlil qilinmoqda", "failed": "tahlilda xatolik",
+             "skipped_prefilter": "qisqa yoki sodda izoh — tahlil o‘tkazilmadi", "evaluated": "tahlil qilindi"}.get(comment.llm_status, comment.llm_status)
+    text = (f"💬 <b>Yangi izoh · {esc(comment.platform)}</b>\n"
+            f"Manba: {esc(comment.source_name)}\nMuallif: {esc(identity)} · ID: <code>{esc(uid)}</code>\n\n"
             f"<blockquote>{esc(comment.content_text[:1600])}</blockquote>\n"
-            f"Analysis: {esc((comment.llm_reason or comment.llm_status)[:650])}\n"
-            f"Score: {comment.severity_score if comment.severity_score is not None else 'pending'}/10")
+            f"Tahlil: {esc((comment.llm_reason or state)[:650])}\n"
+            f"Baho: {comment.severity_score if comment.severity_score is not None else 'kutilmoqda'}/10")
     link = comment.comment_url or comment.post_url
     if link and urlsplit(link).scheme in ("https", "http"):
-        text += f'\n<a href="{esc(link)}">Open comment / post</a>'
+        text += f'\n<a href="{esc(link)}">Izoh yoki postni ochish</a>'
     return text
 
 
@@ -159,8 +160,8 @@ async def deliver_reports(redis):
                     await bot.send_message(admin, comment_report(comment, author), parse_mode=ParseMode.HTML,
                                            disable_web_page_preview=True,
                                            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                                               InlineKeyboardButton(text="💬 Talk to Hermes", callback_data="mon:hermes")],
-                                               [InlineKeyboardButton(text="⚙ Monitoring controls", callback_data="mon:menu")]]))
+                                               InlineKeyboardButton(text="💬 Hermes bilan suhbat", callback_data="mon:hermes")],
+                                               [InlineKeyboardButton(text="⚙ Monitoringni boshqarish", callback_data="mon:menu")]]))
                     session.add(ReportDelivery(comment_id=comment.id, chat_id=str(admin)))
                     await session.commit()
                     await asyncio.sleep(1.2)
@@ -177,7 +178,7 @@ async def monitoring_cycle(ctx):
         return
     errors = []
     try:
-        await redis.set(STATUS, "Checking sources…")
+        await redis.set(STATUS, "Manbalar tekshirilmoqda…")
         async with async_session_factory() as session:
             sources = await TargetRepository(session).get_active_targets()
         for source in sources:
@@ -224,9 +225,9 @@ async def monitoring_cycle(ctx):
                     await collector.stop()
         await deliver_reports(redis)
         await redis.set("monitor:last_check", datetime.now(timezone.utc).isoformat())
-        await redis.set(STATUS, "Finished" + ("; errors: " + ", ".join(errors) if errors else ""))
+        await redis.set(STATUS, "Tekshiruv yakunlandi" + ("; xatoliklar: " + ", ".join(errors) if errors else ""))
     except Exception as exc:
-        await redis.set(STATUS, f"Check failed: {type(exc).__name__}; pending deliveries will retry")
+        await redis.set(STATUS, f"Tekshiruvda xatolik: {type(exc).__name__}; yuborilmagan hisobotlar qayta yuborishga uriniladi")
         raise
     finally:
         # Delete only this worker's lease.

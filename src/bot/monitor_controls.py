@@ -14,11 +14,11 @@ from src.monitoring import ENABLED, STATUS, parse_source
 
 def keyboard():
     return {"inline_keyboard": [
-        [{"text": "▶ Start", "callback_data": "mon:start"}, {"text": "⏹ Stop", "callback_data": "mon:stop"}],
-        [{"text": "➕ Add source", "callback_data": "mon:add"}, {"text": "📋 Sources", "callback_data": "mon:sources:0"}],
-        [{"text": "🔄 Check now", "callback_data": "mon:check"}, {"text": "📊 Status", "callback_data": "mon:menu"}],
-        [{"text": "💬 Talk to Hermes", "callback_data": "mon:hermes"}],
-        [{"text": "✖ Cancel input", "callback_data": "mon:cancel"}],
+        [{"text": "▶ Boshlash", "callback_data": "mon:start"}, {"text": "⏹ To‘xtatish", "callback_data": "mon:stop"}],
+        [{"text": "➕ Manba qo‘shish", "callback_data": "mon:add"}, {"text": "📋 Manbalar", "callback_data": "mon:sources:0"}],
+        [{"text": "🔄 Hozir tekshirish", "callback_data": "mon:check"}, {"text": "📊 Holat", "callback_data": "mon:menu"}],
+        [{"text": "💬 Hermes bilan suhbat", "callback_data": "mon:hermes"}],
+        [{"text": "✖ Bekor qilish", "callback_data": "mon:cancel"}],
     ]}
 
 
@@ -32,11 +32,14 @@ class MonitorControls:
 
     async def menu(self, chat):
         enabled = await self.redis.get(ENABLED) == "1"
-        status = html.escape(await self.redis.get(STATUS) or "Not started")
-        last = html.escape(await self.redis.get("monitor:last_check") or "Never")
-        await self.message(chat, f"<b>Comment monitoring</b>\n{'🟢 Running' if enabled else '⏸ Stopped'} · every 15 minutes\n"
-                                f"Status: {status}\nLast completed check: {last}\n\n"
-                                "Use the buttons below. Press Talk to Hermes to chat about any topic.")
+        raw_status = await self.redis.get(STATUS) or "Hali boshlanmagan"
+        status = html.escape({"Not started": "Hali boshlanmagan", "Check queued": "Tekshiruv navbatga qo‘yildi",
+                              "Finished": "Tekshiruv yakunlandi", "Checking sources…": "Manbalar tekshirilmoqda…",
+                              "Stopped; in-flight requests may finish, but further reports are paused": "Monitoring to‘xtatildi"}.get(raw_status, raw_status))
+        last = html.escape(await self.redis.get("monitor:last_check") or "Hali tekshirilmagan")
+        await self.message(chat, f"<b>Izohlar monitoringi</b>\n{'🟢 Ishlamoqda' if enabled else '⏸ To‘xtatilgan'} · har 15 daqiqada\n"
+                                f"Holat: {status}\nOxirgi yakunlangan tekshiruv: {last}\n\n"
+                                "Quyidagi tugmalardan foydalaning. Istalgan mavzuda suhbatlashish uchun «Hermes bilan suhbat» tugmasini bosing.")
 
     async def queue(self):
         pool = await create_pool(RedisSettings.from_dsn(settings.REDIS_URL))
@@ -67,12 +70,12 @@ class MonitorControls:
         if not control and not (pending and text and not text.startswith("/")):
             if admin_chat and not callback and update.get("message"):
                 if await self.redis.get(mode_key) != "hermes":
-                    await self.message(chat["id"], "Press 💬 Talk to Hermes to start a conversation on any topic, or use the monitoring controls below.")
+                    await self.message(chat["id"], "Istalgan mavzuda suhbatlashish uchun «💬 Hermes bilan suhbat» tugmasini bosing yoki quyidagi tugmalar orqali monitoringni boshqaring.")
                     return True
             return False
         if user.get("id") not in settings.ADMIN_TELEGRAM_IDS or chat.get("type") != "private" or chat.get("id") != user.get("id"):
             if callback:
-                await self.call("answerCallbackQuery", {"callback_query_id": callback["id"], "text": "Monitoring is available only in the configured admin's private chat."})
+                await self.call("answerCallbackQuery", {"callback_query_id": callback["id"], "text": "Monitoring faqat ruxsat berilgan administratorning shaxsiy chatida mavjud."})
             return True
         if callback:
             try:
@@ -89,10 +92,10 @@ class MonitorControls:
         if action == "hermes":
             await self.redis.delete(state_key)
             await self.redis.set(mode_key, "hermes")
-            await self.message(chat["id"], "💬 Hermes conversation is open. Send any question, message or attachment.\n"
-                               "Automatic comment reports continue independently.\n"
-                               "Press Monitoring controls when you want to leave conversation mode.",
-                               {"inline_keyboard": [[{"text": "⚙ Monitoring controls", "callback_data": "mon:menu"}]]})
+            await self.message(chat["id"], "💬 Hermes bilan suhbat rejimi yoqildi. Istalgan savol, xabar yoki fayl yuboring.\n"
+                               "Izohlar bo‘yicha avtomatik hisobotlar davom etadi.\n"
+                               "Suhbat rejimidan chiqish uchun «Monitoringni boshqarish» tugmasini bosing.",
+                               {"inline_keyboard": [[{"text": "⚙ Monitoringni boshqarish", "callback_data": "mon:menu"}]]})
         elif action == "cancel":
             await self.redis.delete(state_key)
             await self.menu(chat["id"])
@@ -101,7 +104,7 @@ class MonitorControls:
                 try:
                     p, kind, external, url = parse_source(text)
                 except ValueError as exc:
-                    await self.message(chat["id"], html.escape(str(exc)) + "\nPaste a valid source link or press Cancel input.")
+                    await self.message(chat["id"], html.escape(str(exc)) + "\nTo‘g‘ri manba havolasini yuboring yoki «Bekor qilish» tugmasini bosing.")
                     return True
                 async with async_session_factory() as session:
                     target = await TargetRepository(session).create_or_activate(p, kind, external, url=url,
@@ -111,22 +114,22 @@ class MonitorControls:
                     await session.commit()
                 await self.redis.delete(state_key)
                 await self.refresh_telegram()
-                await self.message(chat["id"], f"✅ Source added: {html.escape(external)} ({p}).\nThe next check will include it when monitoring is running.")
+                await self.message(chat["id"], f"✅ Manba qo‘shildi: {html.escape(external)} ({p}).\nMonitoring yoqilgan bo‘lsa, keyingi tekshiruvda ushbu manba ham tekshiriladi.")
             else:
                 await self.redis.set(state_key, "add", ex=600)
-                await self.message(chat["id"], "Paste the account or post link in your next message.\nInstagram, YouTube and X: profiles or posts. Facebook: direct posts. Telegram: @channel or t.me link.\nPress Cancel input to cancel, or Talk to Hermes to chat.")
+                await self.message(chat["id"], "Keyingi xabarda profil yoki post havolasini yuboring.\nInstagram, YouTube va X: profil yoki post. Facebook: post havolasi. Telegram: @kanal yoki t.me havolasi.\nYangi postlar ham avtomatik tekshirilishi uchun profil havolasini yuboring.\nBekor qilish uchun «Bekor qilish», suhbatlashish uchun «Hermes bilan suhbat» tugmasini bosing.")
         elif action in ("start", "stop", "check"):
             if action == "stop":
                 await self.redis.set(ENABLED, "0")
-                await self.redis.set(STATUS, "Stopped; in-flight requests may finish, but further reports are paused")
+                await self.redis.set(STATUS, "Monitoring to‘xtatildi. Joriy so‘rov tugashi mumkin, ammo yangi hisobotlar yuborilmaydi.")
             else:
                 if action == "start":
                     await self.redis.set(ENABLED, "1")
                 if await self.redis.get(ENABLED) == "1":
                     await self.queue()
-                    await self.redis.set(STATUS, "Check queued")
+                    await self.redis.set(STATUS, "Tekshiruv navbatga qo‘yildi")
                 else:
-                    await self.message(chat["id"], "Press Start before checking sources.")
+                    await self.message(chat["id"], "Manbalarni tekshirish uchun avval «Boshlash» tugmasini bosing.")
                     return True
             await self.menu(chat["id"])
         elif action.startswith("sources:") or action.startswith("toggle:"):
@@ -145,15 +148,15 @@ class MonitorControls:
                     (MonitoredTarget.poll_interval_seconds != 0) | (MonitoredTarget.platform == "telegram")
                 ).order_by(MonitoredTarget.created_at.desc()).offset(page * 8).limit(9))).scalars().all()
                 for target in targets[:8]:
-                    markup = {"inline_keyboard": [[{"text": "Pause source" if target.is_active else "Resume source",
+                    markup = {"inline_keyboard": [[{"text": "Manbani to‘xtatish" if target.is_active else "Manbani davom ettirish",
                         "callback_data": f"mon:toggle:{target.id}"}]]}
                     await self.message(chat["id"], f"<b>{html.escape(target.title_or_name or target.external_id)}</b>\n"
-                        f"{html.escape(target.platform)} · {'enabled' if target.is_active else 'paused'}\n{html.escape(target.url or '')}", markup)
+                        f"{html.escape(target.platform)} · {'faol' if target.is_active else 'to‘xtatilgan'}\n{html.escape(target.url or '')}", markup)
                 if len(targets) > 8:
-                    await self.message(chat["id"], "More sources:", {"inline_keyboard": [[{
-                        "text": "Next page", "callback_data": f"mon:sources:{page + 1}"}]]})
+                    await self.message(chat["id"], "Boshqa manbalar:", {"inline_keyboard": [[{
+                        "text": "Keyingi sahifa", "callback_data": f"mon:sources:{page + 1}"}]]})
                 if not targets:
-                    await self.message(chat["id"], "No sources on this page. Press Add source to configure one.")
+                    await self.message(chat["id"], "Bu sahifada manbalar yo‘q. Yangi manba kiritish uchun «Manba qo‘shish» tugmasini bosing.")
             await self.refresh_telegram()
         else:
             await self.redis.set(mode_key, "monitor")
